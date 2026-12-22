@@ -754,6 +754,8 @@ void browser_screen_render(
 	{
 		/* (why a fetch failed is in the log: src/ps3_online.c) */
 		char const *words =
+			state == PS3_GAME_LIST_FAILED && ps3_game_list_unchecked() ?
+				"Could not check the game list's server. No list was taken." :
 			state == PS3_GAME_LIST_FAILED ? "Could not reach the game list. Check your network settings." :
 			state == PS3_GAME_LIST_FETCHING || !list ? "Getting the game list..." :
 			browser_list_filter() == 2 ? "No co-op games right now." :
@@ -805,6 +807,7 @@ void browser_screen_render(
 		else if (state == PS3_GAME_LIST_FAILED && list && browser_screen.count)
 		{
 			text(font, _justify_left, &note_color, SCREEN_LEFT + CELL_INSET, y0, SCREEN_RIGHT, y1,
+				ps3_game_list_unchecked() ? "Could not check the game list's server." :
 				"Could not refresh the game list.");
 		}
 		snprintf(line, sizeof(line), "PAGE %d OF %d", page_first / rows + 1,

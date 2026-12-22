@@ -49,7 +49,7 @@ static struct game_list shown;
 static int shown_lists;
 static int shown_error;
 static int shown_state = PS3_GAME_LIST_NONE;
-/* the list came over HTTPS; HTTPS refused for good (a key or a name): plain HTTP for the rest of the run */
+/* the list came over HTTPS; HTTPS refused in this fetch (a key or a name): the fetch ends, the next asks again */
 static int list_secure;
 static int https_refused;
 
@@ -319,7 +319,8 @@ static struct console_https_port ps3_https_port =
 
 /* ---------- the list */
 
-/* the list over HTTPS from the site (its key pinned): GAME_LIST_OK and the list, else plain HTTP is asked */
+/* the list over HTTPS from the site (its key pinned): GAME_LIST_OK and the list, else plain HTTP is asked,
+unless the server's key or name was refused (GAME_LIST_ERROR_UNCHECKED: the fetch ends) */
 static int fetch_https(char *buffer)
 {
 	struct game_list_response response;
@@ -330,13 +331,12 @@ static int fetch_https(char *buffer)
 		&received, FETCH_TIMEOUT);
 	if (result != CONSOLE_HTTPS_OK)
 	{
-		ps3_log_printf("[online] game list: HTTPS: %s; asking over plain HTTP\n", console_https_error_string(result));
-		if (result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME)
-		{
-			https_refused = 1;
-			ps3_log_printf("[online] game list: HTTPS refused: plain HTTP for the rest of this run\n");
-		}
-		return GAME_LIST_ERROR_CONNECT;
+		/* (a key or a name refused: the server is not the list's as far as this console can tell, and no list
+		is taken from it, over plain HTTP either) */
+		https_refused = result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME;
+		ps3_log_printf("[online] game list: HTTPS: %s; %s\n", console_https_error_string(result),
+			https_refused ? "no list this time" : "asking over plain HTTP");
+		return https_refused ? game_list_after_https(1) : GAME_LIST_ERROR_CONNECT;
 	}
 	result = game_list_parse_response(buffer, received, &response);
 	if (result == GAME_LIST_OK && response.status != 200)
@@ -359,12 +359,15 @@ static int fetch_once(char *buffer, int attempt)
 
 	list_secure = 0;
 	/* (HTTPS first, on each fetch's first try; anything but a list falls back) */
-	if (attempt == 1 && !https_refused && console_https_available())
+	if (attempt == 1 && console_https_available())
 	{
+		https_refused = 0;
 		result = fetch_https(buffer);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			return result;
 	}
+	if (https_refused)
+		return game_list_after_https(1);
 	address = ps3_net_resolve(GAME_LIST_HOST);
 	if (!address)
 		return GAME_LIST_ERROR_RESOLVE;
@@ -413,7 +416,7 @@ static void online_thread(void *argument)
 	for (attempt = 1; attempt <= ATTEMPTS && !ps3_host_exit_requested(); attempt++)
 	{
 		result = fetch_once(response_buffer, attempt);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
 		ps3_log_printf("[online] game list: try %d of %d: %s\n", attempt, ATTEMPTS, game_list_error_string(result));
 		if (attempt < ATTEMPTS)
@@ -489,4 +492,9 @@ int ps3_game_list_state(void)
 const char *ps3_game_list_error(void)
 {
 	return game_list_error_string(shown_error);
+}
+
+int ps3_game_list_unchecked(void)
+{
+	return shown_error == GAME_LIST_ERROR_UNCHECKED;
 }
